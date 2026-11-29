@@ -331,7 +331,7 @@ async function invite() {
 // worker/index.js). Kassa asks for them when it opens and while it is on screen, at most once an hour per phone. Linking
 // goes through the bank's own consent page, which sends the person back to Kassa's address with a one-time code.
 
-const LINKS_KEY = `${KEY}-links`; // on this phone: { banks: { Rabo: until, ... }, at: the last try, ok: the last fetch, failed: banks }
+const LINKS_KEY = `${KEY}-links`; // on this phone: { banks: { Rabo: until, ... }, at: the last try, ok: the last fetch, okAt: { Rabo: its last fetch, ... }, failed: banks }
 const LINKABLE = { Rabo: 'Rabobank', Openbank: 'Openbank', 'Trade Republic': 'Trade Republic' }; // Kassa's name of a bank -> Enable Banking's
 const HOUR = 60 * 60 * 1000;
 let links = readLinks();
@@ -345,8 +345,10 @@ function readLinks() {
   }
 }
 const keepLinks = () => localStorage.setItem(LINKS_KEY, JSON.stringify(links));
+// when a bank's lines last came in; `ok` (all banks at once) is what Kassa kept before v56
+const okAt = (name) => links.okAt?.[name] ?? (!links.failed.includes(name) && links.ok);
 
-// `how`: 'now' (opening Kassa, pulling down) does not wait for the hour; 'asked' (the Fetch now button) also says
+// `how`: 'now' (pulling down) does not wait for the hour and says what failed; 'asked' (the Fetch now button) also says
 // when no bank is linked. One fetch at a time: a call during one waits for it.
 let fetching = null;
 function fetchBank(how) {
@@ -383,12 +385,14 @@ async function getBank(how) {
     }
     const { added, skipped } = addLinked(bank, file, new Date().toISOString());
     const failed = [...new Set([...got.failed, ...file.accounts.filter((account) => skipped.includes(account.id)).map((account) => account.bank)])];
-    links = { ...links, banks: Object.fromEntries(got.links.map((link) => [link.bank, link.until])), ok: Date.now(), failed };
+    const now = Date.now();
+    links = { ...links, banks: Object.fromEntries(got.links.map((link) => [link.bank, link.until])), ok: now, failed,
+      okAt: { ...links.okAt, ...Object.fromEntries(got.links.filter((link) => !failed.includes(link.bank)).map((link) => [link.bank, now])) } };
     catchUp(bank, isoDate());
     saveBank();
     const news = added ? L(`${plural(added, 'nieuwe banktransactie', 'nieuwe banktransacties')}.`, `${plural(added, 'new bank transaction', 'new bank transactions')}.`)
       : shown ? L('Niets nieuws van de bank.', 'Nothing new from the bank.') : '';
-    const trouble = shown && failed.length ? L(`Ophalen bij ${failed.join(' en ')} lukte niet; probeer het later opnieuw.`, `Fetching from ${failed.join(' and ')} failed; try again later.`) : '';
+    const trouble = how && failed.length ? L(`Ophalen bij ${failed.join(' en ')} lukte niet; probeer het later opnieuw.`, `Fetching from ${failed.join(' and ')} failed; try again later.`) : '';
     if (news || trouble) toast([news, trouble].filter(Boolean).join(' '));
   } catch (error) {
     clearInterval(tick);
@@ -1338,12 +1342,15 @@ function overviewScreen() {
     state.needsBackup && !sharing && todo('data-action="export"', 'warn', true, L('Back-up maken', 'Make a backup'),
       L('Er zijn nieuwe gegevens zonder back&#8209;up', 'There is new data without a backup')),
   ].filter(Boolean);
-  // when the bank links last brought news; with sharing off there are none
+  // when each bank link last brought its lines, banks with the same time and outcome on one line; with sharing off there are none
   const linked = sharing ? Object.keys(links.banks) : [];
-  const clock = links.ok && clockText(links.ok);
-  const fetched = !linked.length || !links.ok ? '' : links.failed.length
-    ? `<p class="fetched failed">${L(`Ophalen bij ${links.failed.join(' en ')} lukte niet`, `Fetching from ${links.failed.join(' and ')} failed`)}</p>`
-    : `<p class="fetched">${L(`${linked.join(' en ')} bijgewerkt ${clock}`, `${linked.join(' and ')} updated ${clock}`)}</p>`;
+  const fetched = [...Map.groupBy(linked, (name) => `${links.failed.includes(name)} ${okAt(name) && clockText(okAt(name))}`).values()]
+    .map((names) => {
+      const [failed, at] = [links.failed.includes(names[0]), okAt(names[0])];
+      const [nl, en] = [names.join(' en '), names.join(' and ')];
+      if (!failed) return at ? `<p class="fetched">${L(`${nl} bijgewerkt ${clockText(at)}`, `${en} updated ${clockText(at)}`)}</p>` : '';
+      return `<p class="fetched failed">${L(`Ophalen bij ${nl} lukte niet`, `Fetching from ${en} failed`)}${at ? L(` · laatst bijgewerkt ${clockText(at)}`, ` · last updated ${clockText(at)}`) : ''}</p>`;
+    }).join('');
   // net worth at the end of each of the last twelve months that are counted; this month stands at today
   const first = bank.since ? monthOf(bank.since) : '';
   const worths = Array.from({ length: 12 }, (unused, index) => shiftMonth(month, index - 11)).filter((each) => each >= first)
@@ -2082,10 +2089,11 @@ function shareSection() {
 // Only with sharing on: the server lets in only phones of the household.
 function bankSection() {
   if (!sharing) return '';
-  const time = links.ok ? `${formatDate(links.ok)}, ${new Date(links.ok).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })}` : '';
+  const time = (at) => `${formatDate(at)}, ${new Date(at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })}`;
   const linked = Object.entries(links.banks).map(([name, until]) => (links.failed.includes(name)
     ? L(`${name} gekoppeld tot ${formatDate(until)}; ophalen lukte de laatste keer niet.`, `${name} linked until ${formatDate(until)}; fetching failed the last time.`)
-    : L(`${name} gekoppeld tot ${formatDate(until)}.`, `${name} linked until ${formatDate(until)}.`))).join(' ');
+    : L(`${name} gekoppeld tot ${formatDate(until)}.`, `${name} linked until ${formatDate(until)}.`))
+    + (okAt(name) ? L(` Laatst bijgewerkt ${time(okAt(name))}.`, ` Last updated ${time(okAt(name))}.`) : '')).join(' ');
   return `
     <div class="group">
       <button class="row tint" data-action="fetchBank">${L('Nu ophalen bij de bank', 'Fetch from the bank now')}</button>
@@ -2093,7 +2101,7 @@ function bankSection() {
         ? L(`${name} opnieuw koppelen`, `Link ${name} again`) : L(`${name} koppelen`, `Link ${name}`)}</button>`).join('')}
     </div>
     <p class="group-note">${linked || L('Koppel je rekeningen: dan haalt Kassa nieuwe transacties zelf op als je de app opent.',
-      'Link your accounts: Kassa then fetches new transactions itself when you open the app.')} ${time ? L(`Laatst opgehaald ${time}.`, `Last fetched ${time}.`) : ''}
+      'Link your accounts: Kassa then fetches new transactions itself when you open the app.')}
       ${L('Elke 180 dagen (Trade Republic: 90) keur je een koppeling opnieuw goed in de app van de bank. De transacties gaan via de Kassa-server en Enable Banking, die ze kunnen lezen.',
         'Every 180 days (Trade Republic: 90) you approve a link again in the bank\'s app. The transactions pass through the Kassa server and Enable Banking, which can read them.')}</p>`;
 }
@@ -3676,14 +3684,14 @@ const back = new URLSearchParams(location.search);
 if (back.has('state')) {
   sync();
   backFromBank(back);
-} else sync().then(() => fetchBank('now')); // the bank only once the server's data is in
+} else sync().then(() => fetchBank()); // the bank (once an hour) only once the server's data is in
 fetchQuotes();
 startPush();
 reportMonth();
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   if (catchUp(bank, isoDate()).length) saveBank();
-  sync().then(() => fetchBank('now')); // what the other phone and the bank have new since
+  sync().then(() => fetchBank()); // what the other phone changed meanwhile, and the bank once an hour
   fetchQuotes();
 });
 
