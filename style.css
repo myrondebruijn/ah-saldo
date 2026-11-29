@@ -305,6 +305,31 @@ input::-webkit-date-and-time-value { text-align: left; }
 }
 #toast:empty { display: none; }
 
+/* pull to refresh (app.js sets --pull from 0 to 1): a ring slides down and turns with the finger, and spins while Kassa refreshes */
+#pull {
+  position: fixed;
+  top: env(safe-area-inset-top);
+  left: 50%;
+  z-index: 3;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-left: -.875rem;
+  border: .1875rem solid var(--fill);
+  border-top-color: var(--tint);
+  border-radius: 50%;
+  background: var(--cell);
+  box-shadow: 0 0 0 .375rem var(--cell), 0 .25rem .75rem .375rem rgb(0 0 0 / .15);
+  opacity: var(--pull, 0);
+  translate: 0 calc(var(--pull, 0) * 3.5rem);
+  rotate: calc(var(--pull, 0) * 1turn);
+  pointer-events: none;
+}
+#pull.spin { opacity: 1; translate: 0 3.5rem; }
+@media (prefers-reduced-motion: no-preference) {
+  #pull.spin { animation: spin .8s linear infinite; }
+}
+@keyframes spin { from { rotate: 0turn; } to { rotate: 1turn; } } /* from 0: the ring already stands at a full turn when let go */
+
 /* ---------- install screen ---------- */
 .install { display: grid; justify-items: center; gap: 1rem; padding-top: 12vh; text-align: center; }
 .install img { border-radius: 22%; box-shadow: 0 .25rem 1rem rgb(0 0 0 / .15); }

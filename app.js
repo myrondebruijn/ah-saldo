@@ -346,13 +346,28 @@ function readLinks() {
 }
 const keepLinks = () => localStorage.setItem(LINKS_KEY, JSON.stringify(links));
 
-// `asked`: the Fetch now button, which does not wait for the hour and says how it went
-async function fetchBank(asked = false) {
+// `how`: 'now' (opening Kassa, pulling down) does not wait for the hour; 'asked' (the Fetch now button) also says
+// when no bank is linked. One fetch at a time: a call during one waits for it.
+let fetching = null;
+function fetchBank(how) {
+  fetching ??= getBank(how).finally(() => { fetching = null; });
+  return fetching;
+}
+async function getBank(how) {
+  const asked = how === 'asked';
   const announced = await globalThis.caches?.delete('kassa-news'); // a notification came in since (sw.js): don't wait for the hour
-  if (!sharing || !onServer || (!asked && !announced && Date.now() - (links.at ?? 0) < HOUR)) return;
+  if (!sharing || !onServer || (!how && !announced && Date.now() - (links.at ?? 0) < HOUR)) return;
   links.at = Date.now(); // a failed try waits an hour too
   keepLinks();
-  if (asked) toast(L('Ophalen bij de bank…', 'Fetching from the bank…'));
+  const shown = asked || Object.keys(links.banks).length > 0; // a household without a bank sees nothing of the tries
+  let tick;
+  if (shown) { // the message stays, with the seconds counting, until the bank has answered
+    toast(L('Ophalen bij de bank…', 'Fetching from the bank…'), true);
+    const clock = $('toast').appendChild(document.createElement('span'));
+    clock.setAttribute('aria-hidden', 'true'); // a screen reader hears the message once, not every second
+    const started = Date.now();
+    tick = setInterval(() => { clock.textContent = ` ${Math.round((Date.now() - started) / 1000)} s`; }, 1000);
+  }
   // from a week before the newest last line of an account (a linked one: those are fetched most), as the link may date a
   // line a day earlier than the bank's file and what is there already is not added again; Rabo gives at most 90 days.
   const last = bank.accounts.filter((account) => !account.card && !account.shop && account.through).map((account) => account.through).sort().at(-1);
@@ -360,8 +375,10 @@ async function fetchBank(asked = false) {
   try {
     const got = await api('GET', `/bank${from && `?from=${from}`}`, { token: await tokenOf(household) });
     const file = readLinked(got.accounts);
+    clearInterval(tick);
     if (busy()) {
       links.at = 0; // adding now would undo what is being entered: the next round tries again
+      if (shown) toast('');
       return;
     }
     const { added, skipped } = addLinked(bank, file, new Date().toISOString());
@@ -370,16 +387,17 @@ async function fetchBank(asked = false) {
     catchUp(bank, isoDate());
     saveBank();
     const news = added ? L(`${plural(added, 'nieuwe banktransactie', 'nieuwe banktransacties')}.`, `${plural(added, 'new bank transaction', 'new bank transactions')}.`)
-      : asked ? L('Niets nieuws van de bank.', 'Nothing new from the bank.') : '';
-    const trouble = asked && failed.length ? L(`Ophalen bij ${failed.join(' en ')} lukte niet; probeer het later opnieuw.`, `Fetching from ${failed.join(' and ')} failed; try again later.`) : '';
+      : shown ? L('Niets nieuws van de bank.', 'Nothing new from the bank.') : '';
+    const trouble = shown && failed.length ? L(`Ophalen bij ${failed.join(' en ')} lukte niet; probeer het later opnieuw.`, `Fetching from ${failed.join(' and ')} failed; try again later.`) : '';
     if (news || trouble) toast([news, trouble].filter(Boolean).join(' '));
   } catch (error) {
+    clearInterval(tick);
     if (error.status === 404) links = { banks: {}, failed: [], at: links.at }; // nothing is linked
     else links.failed = Object.keys(links.banks);
-    if (asked) {
+    if (shown) {
       render();
-      if (error.status === 404) toast(L('Er is geen bank gekoppeld.', 'No bank has been linked.'));
-      else shareError(error);
+      if (error.status !== 404) shareError(error);
+      else toast(asked ? L('Er is geen bank gekoppeld.', 'No bank has been linked.') : '');
     }
   } finally {
     keepLinks();
@@ -2591,10 +2609,11 @@ function goCards() {
 // ---------- dialogs ----------
 
 let toastTimer;
-function toast(text) {
+// `stay`: shown until the next toast replaces it
+function toast(text, stay = false) {
   $('toast').textContent = text;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('toast').textContent = ''; }, 4000);
+  if (!stay) toastTimer = setTimeout(() => { $('toast').textContent = ''; }, 4000);
 }
 
 // Lets a sheet slide away before it closes; CSS alone cannot animate a closing <dialog> in Safari.
@@ -3268,7 +3287,7 @@ const actions = {
   joinShare: joinSharing,
   invite,
   linkBank: (card, button) => linkBank(button.dataset.id),
-  fetchBank: () => fetchBank(true),
+  fetchBank: () => fetchBank('asked'),
   pushOn,
   pushOff,
   pushLater() {
@@ -3653,19 +3672,50 @@ bank = loadBank();
 if (tie(bank, state)) save(); // what an earlier Kassa left untied
 if (catchUp(bank, isoDate()).length) saveBank();
 else render();
-sync();
 const back = new URLSearchParams(location.search);
-if (back.has('state')) backFromBank(back);
-else fetchBank();
+if (back.has('state')) {
+  sync();
+  backFromBank(back);
+} else sync().then(() => fetchBank('now')); // the bank only once the server's data is in
 fetchQuotes();
 startPush();
 reportMonth();
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   if (catchUp(bank, isoDate()).length) saveBank();
-  sync(); // what the other phone changed meanwhile
-  fetchBank();
+  sync().then(() => fetchBank('now')); // what the other phone and the bank have new since
   fetchQuotes();
+});
+
+// Pull to refresh: pulled down from the top of a screen, a spinner comes along; let go past PULL and Kassa fetches
+// the server's data, the bank and the prices.
+const PULL = 80; // px the finger travels
+let pullFrom = null;
+const pullTo = (share) => $('pull').style.setProperty('--pull', share);
+addEventListener('touchstart', (event) => {
+  pullFrom = scrollY <= 0 && event.touches.length === 1 && !busy() && !$('pull').classList.contains('spin')
+    ? { x: event.touches[0].clientX, y: event.touches[0].clientY } : null;
+}, { passive: true });
+addEventListener('touchmove', (event) => {
+  if (!pullFrom) return;
+  const down = event.touches[0].clientY - pullFrom.y;
+  if (scrollY > 0 || down < Math.abs(event.touches[0].clientX - pullFrom.x)) { // a scroll or a sideways swipe, not a pull
+    pullFrom = null;
+    pullTo(0);
+  } else pullTo(Math.min(down / PULL, 1));
+}, { passive: true });
+addEventListener('touchcancel', () => {
+  pullFrom = null;
+  pullTo(0);
+});
+addEventListener('touchend', async () => {
+  if (!pullFrom) return;
+  pullFrom = null;
+  if (Number($('pull').style.getPropertyValue('--pull')) < 1) return pullTo(0);
+  $('pull').classList.add('spin');
+  await Promise.allSettled([sync().then(() => fetchBank('now')), fetchQuotes()]);
+  $('pull').classList.remove('spin');
+  pullTo(0);
 });
 addEventListener('online', () => sync());
 document.addEventListener('close', () => sync(), true); // a change that waited for a sheet to close goes up now
