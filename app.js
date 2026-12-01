@@ -41,7 +41,7 @@ const STALE = 30; // days after which the overview asks for new bank files
 // 2: the phones keep no copy; an older Kassa, which syncs a copy it keeps, may not write any more
 // 3: a card knows the payment that bought it, a till payment the bank line of its pin part
 // 4: a payment keeps what gift card it bought in any category; an older Kassa took that off when it was sorted elsewhere
-const DATA = 5; // 5: a savings goal
+const DATA = 6; // 5: a savings goal; 6: a Trade Republic spend read as received before (keeps an older Kassa from adding it back)
 const START_IDS = new Set(START_CATS.map((cat) => cat.id));
 const KIND_ORDER = ['out', 'in', 'none'];
 

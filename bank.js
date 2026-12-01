@@ -265,7 +265,7 @@ export function readLinked(list) {
   const signed = (line) => {
     const cents = toCents(line.transaction_amount?.amount);
     if (cents === null || !['DBIT', 'CRDT'].includes(line.credit_debit_indicator)) throw broken();
-    return line.credit_debit_indicator === 'DBIT' ? -cents : cents;
+    return line.credit_debit_indicator === 'DBIT' ? -Math.abs(cents) : Math.abs(cents); // Trade Republic signs a debit's amount too
   };
   const accounts = [];
   const txs = [];

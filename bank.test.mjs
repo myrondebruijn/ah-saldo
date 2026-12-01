@@ -239,20 +239,21 @@ test('a Trade Republic line, which says only its day and amount, is known by the
     linked(22, '2026-07-01', '10.10', 'DBIT', 'Trade Republic', { code: 'ba', text: 'Berlin, 10119, DEU' }), // a card top-up, with a fee of 1%
   ] }, { iban: TR, bank: 'Trade Republic', holder: 'A Test', balances: [{ balance_type: 'OTHR', balance_amount: { amount: '521.23' } }],
     txs: [line('2026-07-03', '500.000000', 'CRDT'), line('2026-07-01', '10.000000', 'CRDT'), line('2026-07-01', '10.000000', 'CRDT'),
-      line('2026-07-01', '1.230000', 'CRDT'), line('2026-07-03', '5.00', 'DBIT', 'PDNG')] }];
+      line('2026-07-01', '1.230000', 'CRDT'), line('2026-07-03', '5.00', 'DBIT', 'PDNG'), line('2026-07-02', '-24.070000', 'DBIT')] }]; // a card payment, as sent 2026-12-01
   const file = bank.readLinked(list);
   assert.deepEqual(file.accounts[1], { id: TR, name: 'Trade Republic 0001', bank: 'Trade Republic', balance: 52123 });
   assert.deepEqual(file.txs.filter((tx) => tx.acc === TR).map((tx) => [tx.id, tx.name]), [
     [`${TR}.2026-07-03.50000.1`, 'Trade Republic'], [`${TR}.2026-07-01.1000.1`, 'Trade Republic'], [`${TR}.2026-07-01.1000.2`, 'Trade Republic'], [`${TR}.2026-07-01.123.1`, 'Trade Republic'],
+    [`${TR}.2026-07-02.-2407.1`, 'Trade Republic'], // spent, not received
   ]);
   const data = loaded();
-  assert.equal(bank.addLinked(data, file, NOW).added, 6);
+  assert.equal(bank.addLinked(data, file, NOW).added, 7);
   assert.equal(bank.addLinked(data, bank.readLinked(list), NOW).added, 0); // the same days again add nothing
   const catOf = bank.sorter(data);
   const sorted = Object.fromEntries(data.txs.filter((tx) => tx.id.includes('.2026-07-0') || /\.2[12]$/.test(tx.id)).map((tx) => [tx.id.replace(/^\w+\./, ''), catOf(tx)]));
   assert.deepEqual(sorted, {
     21: 'overboeking', 22: 'overboeking', '2026-07-03.50000.1': 'overboeking', '2026-07-01.1000.1': 'overboeking',
-    '2026-07-01.1000.2': '', '2026-07-01.123.1': '', // one top-up, so the second 10 is not one; the interest is to be sorted
+    '2026-07-01.1000.2': '', '2026-07-01.123.1': '', '2026-07-02.-2407.1': '', // one top-up, so the second 10 is not one; the interest is to be sorted
   });
   bank.sortAll(data, data.txs.find((tx) => tx.id.endsWith('.123.1')), 'salaris'); // sorting all of "Trade Republic" leaves the moves alone
   assert.equal(bank.sorter(data)(data.txs.find((tx) => tx.id.endsWith('.22'))), 'overboeking');
