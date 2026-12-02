@@ -2791,7 +2791,8 @@ async function pickGift(tx, current, more = 0) {
 // and a payment for gift cards can say what it bought.
 async function askTx(tx) {
   const form = $('txDialog').querySelector('form');
-  const key = ruleKey(tx.name); // empty for a name without letters: then there is nothing to hang a rule on
+  // empty for a name without letters or a Trade Republic line (it names nobody): then there is nothing to hang a rule on
+  const key = accountById(tx.acc)?.bank === 'Trade Republic' ? '' : ruleKey(tx.name);
   const before = sorter(bank)(tx);
   $('txFacts').innerHTML = `
     <p class="row"><span class="row-main">${esc(tx.name)} <small>${formatDate(tx.date, 'UTC')} · ${esc(nameOf(accountById(tx.acc)))}</small></span>

@@ -257,6 +257,7 @@ test('a Trade Republic line, which says only its day and amount, is known by the
   });
   bank.sortAll(data, data.txs.find((tx) => tx.id.endsWith('.123.1')), 'salaris'); // sorting all of "Trade Republic" leaves the moves alone
   assert.equal(bank.sorter(data)(data.txs.find((tx) => tx.id.endsWith('.22'))), 'overboeking');
+  assert.equal(bank.sorter(data)(data.txs.find((tx) => tx.id.endsWith('.-2407.1'))), ''); // and a rule never reaches a Trade Republic line: its spend is no salary
   assert.throws(() => bank.readLinked([{ ...list[1], txs: [line('2026-07-03', '5.005', 'DBIT')] }]), /broken/);
 });
 
@@ -892,6 +893,7 @@ test('the salary still to come: the average less what came in, until every payer
   const toCome = (...lines) => bank.salaryToCome({ ...data, txs: [...data.txs, ...lines] }, [], '2026-11');
   assert.deepEqual(toCome(), { cents: 700000, months: ['2026-08', '2026-09', '2026-10'] });
   assert.equal(toCome(salary('2026-11-04', 8100, 'Deel')).cents, 700000 - 8100); // paid back expenses: not the salary
+  assert.equal(toCome(salary('2026-11-01', -15246, 'Deel')).cents, 700000); // a spend sorted as salary: never more than the average
   assert.equal(toCome(salary('2026-11-25', 420000, 'Werkgever Een BV')).cents, 700000 - 420000); // one of two
   const both = [salary('2026-11-25', 420000, 'Werkgever Een BV'), salary('2026-11-30', 250000, 'Deel')];
   assert.equal(toCome(...both).cents, 0); // all in: the real amount counts, though less than the average

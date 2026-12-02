@@ -421,9 +421,11 @@ export function sorter(bank) {
   const own = new Set(bank.accounts.map((account) => account.id));
   const cats = new Set(bank.cats.map((cat) => cat.id));
   const moves = tradeMoves(bank);
+  // a Trade Republic line names nobody (readLinked): a rule for its name would sort every spend and salary there alike
+  const nameless = new Set(bank.accounts.filter((account) => account.bank === 'Trade Republic').map((account) => account.id));
   return (tx) => {
     const key = ruleKey(tx.name);
-    const cat = tx.cat ?? (moves.has(tx) ? 'overboeking' : undefined) ?? bank.rules[key]
+    const cat = tx.cat ?? (moves.has(tx) ? 'overboeking' : undefined) ?? (nameless.has(tx.acc) ? undefined : bank.rules[key])
       ?? (tx.own || own.has(tx.iban) ? 'overboeking' : known(key));
     return cats.has(cat) ? cat : '';
   };
@@ -870,7 +872,7 @@ export function salaryToCome(bank, purchases, month) {
   const months = counted.map((each) => each.month);
   if ([...payers(`${months[0]}-01`, `${month}-01`)].every((key) => paid.has(key))) return { cents: 0, months };
   const came = inCategory(bank, 'salaris', `${month}-01`, `${shiftMonth(month, 1)}-01`).reduce((sum, tx) => sum + tx.cents, 0);
-  return { cents: Math.max(0, usual - came), months };
+  return { cents: Math.min(usual, Math.max(0, usual - came)), months }; // never more than the average: a spend sorted as salary adds nothing
 }
 
 // What can still go out of the `pots` this month: each pot's amount less what was `spent` in it (cents per category
