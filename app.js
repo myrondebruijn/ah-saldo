@@ -1220,21 +1220,29 @@ function goalLine(goal, history, base, steps, chosen, guess) {
     </svg>`;
 }
 
-// The panel of the month tapped: three figures, a note while salary is still to come (`toCome`), and the line to the goal.
-function goalPop(goal, data, history, chosen, toCome) {
+// The panel of the month tapped: three figures, a note while the running month is an estimate (salary still to come,
+// `toCome`, and what still goes out, `toGo`), and the line to the goal.
+function goalPop(goal, data, history, chosen, toCome, toGo) {
   const each = data.list.find((item) => item.month === chosen);
-  const guess = toCome.cents;
+  const guess = toCome.cents - toGo;
+  const expected = toCome.cents > 0 || toGo > 0;
   const end = L(`eind ${monthLong(chosen)}`, `end of ${monthLong(chosen)}`);
   const span = toCome.months.length > 1 ? `${monthShort(toCome.months[0])}–${monthShort(toCome.months.at(-1))}` : monthShort(toCome.months[0] ?? chosen);
+  const counted = [
+    toCome.cents > 0 && L(`${wholeEuro(toCome.cents)} salaris dat nog komt (het gemiddelde van ${span} min wat er al is)`,
+      `${wholeEuro(toCome.cents)} of salary still to come (the average of ${span} less what came in)`),
+    toGo > 0 && L(`${wholeEuro(toGo)} dat nog uitgaat (vaste lasten en de gewone uitgaven voor de dagen die over zijn)`,
+      `${wholeEuro(toGo)} still to go out (fixed costs and the usual everyday spending for the days left)`),
+  ].filter(Boolean).join(L(' en ', ' and '));
   const rows = {
-    now: [guess ? [L('Verwacht gespaard', 'Expected saved'), `≈ ${wholeEuro(each.saved)}`] : [L('Gespaard tot nu', 'Saved so far'), wholeEuro(each.saved)],
+    now: [expected ? [L('Verwacht gespaard', 'Expected saved'), `≈ ${wholeEuro(each.saved)}`] : [L('Gespaard tot nu', 'Saved so far'), wholeEuro(each.saved)],
       [L(`Plan ${end}`, `Plan ${end}`), wholeEuro(data.plan)], [L('Vermogen nu', 'Net worth now'), formatEuro(each.worth - guess)]],
     done: [[L('Gespaard', 'Saved'), wholeEuro(each.saved)], [L('Doel', 'Goal'), wholeEuro(goal.monthly)], [L(`Vermogen ${end}`, `Net worth ${end}`), formatEuro(each.worth)]],
     before: [[L('Gespaard', 'Saved'), wholeEuro(each.saved)], [L(`Vermogen ${end}`, `Net worth ${end}`), formatEuro(each.worth)]],
     next: [[L('Te sparen', 'To save'), wholeEuro(goal.monthly)], [L(`Plan ${end}`, `Plan ${end}`), wholeEuro(each.worth)]],
   }[each.kind];
   const [tone, chip] = {
-    now: ['', guess ? L('verwacht', 'expected') : L('loopt nog', 'running')],
+    now: ['', expected ? L('verwacht', 'expected') : L('loopt nog', 'running')],
     next: ['', L('plan', 'plan')],
     before: [' quiet', L('voor het doel', 'before the goal')],
     done: each.saved >= goal.monthly ? [' met', L('gehaald', 'made it')] : [' quiet', L('onder het doel', 'under the goal')],
@@ -1243,24 +1251,27 @@ function goalPop(goal, data, history, chosen, toCome) {
     <section class="goal-pop" data-at="${((data.list.indexOf(each) + 0.5) / data.list.length).toFixed(3)}" aria-label="${monthName(chosen)}">
       <div class="pop-head"><h3>${monthName(chosen)}</h3><span class="chip${tone}">${chip}</span></div>
       <dl class="pop-figures">${rows.map(([name, value]) => `<dt>${name}</dt><dd>${value}</dd>`).join('')}</dl>
-      ${each.kind === 'now' && guess ? `<p class="pop-note">${icon('warn')}<span>${L(`Nog niet alle salarissen zijn binnen. Gerekend met ${wholeEuro(guess)} die nog komt: het gemiddelde van ${span} min wat er al is. Zonder: ${wholeEuro(each.saved - guess).replace(' ', '&nbsp;')}.`,
-        `Not all salaries are in yet. Counting ${wholeEuro(guess)} still to come: the average of ${span} less what came in. Without it: ${wholeEuro(each.saved - guess).replace(' ', '&nbsp;')}.`)}</span></p>` : ''}
+      ${each.kind === 'now' && expected ? `<p class="pop-note">${icon('warn')}<span>${L(`Een schatting voor ${end}, gerekend met ${counted}. Tot nu: ${wholeEuro(each.saved - guess).replace(' ', '&nbsp;')}.`,
+        `An estimate for the ${end}, counting ${counted}. So far: ${wholeEuro(each.saved - guess).replace(' ', '&nbsp;')}.`)}</span></p>` : ''}
       <div class="pop-graph-head"><h4>${L('Op weg naar het doel', 'On the way to the goal')}</h4>
         <span>${L(`bij ${wholeEuro(goal.monthly)} p/m`, `at ${wholeEuro(goal.monthly)} a month`)}</span></div>
-      ${goalLine(goal, history, data.base, data.steps, chosen, guess)}
+      ${goalLine(goal, history, data.base, data.steps, chosen, expected)}
     </section>`;
 }
 
-// The card itself; without a goal, a row that sets one.
-function goalCard(month) {
+// The card itself; without a goal, a row that sets one. `now` and `coming` are the month's figures and outlook().
+function goalCard(month, now, coming) {
   const goal = bank.goal;
   const head = `<h2 class="section split-head"><span>${L('Doelen', 'Goals')}</span>${goal ? `<span>${L(`${wholeEuro(goal.monthly)} p/m`, `${wholeEuro(goal.monthly)} a month`)}</span>` : ''}</h2>`;
   if (!goal) return `${head}<div class="group"><button class="row tint" data-action="editGoal">${L('Spaardoel instellen', 'Set a savings goal')}</button></div>`;
   // the line starts where the data does, and at least at the end of last month, where the plan starts
   const first = [monthOf(bank.since || isoDate()), shiftMonth(month, -1)].sort()[0];
-  // until every salary of the month is in, the month counts what is still to come of the usual salary, shown faint
+  // the running month is an estimate for its end, shown faint: plus what is still to come of the usual salary (until
+  // every salary is in), less what still goes out, the fixed costs not charged yet and the everyday pace (as on Insight)
   const toCome = salaryToCome(bank, state.purchases, month);
-  const guess = toCome.cents;
+  const toGo = coming.ahead - now.spending;
+  const guess = toCome.cents - toGo;
+  const expected = toCome.cents > 0 || toGo > 0;
   const worthAt = (each) => goalWorth(each) + (each === month ? guess : 0);
   const data = goalMonths(goal, worthAt, month, first);
   const chosen = data.list.some((each) => each.month === view.goal) ? view.goal : '';
@@ -1268,7 +1279,7 @@ function goalCard(month) {
   const next = data.steps.find((step) => step.month);
   const kinds = new Set(data.list.map((each) => each.kind));
   const keys = [['before', 'k-before', L('Voor het doel', 'Before the goal')], ['done', 'k-out', L('Gespaard', 'Saved')],
-    ['now', `k-pots${guess ? ' guess' : ''}`, guess ? L('Verwacht', 'Expected') : L('Loopt nog', 'Running')], ['next', 'k-ahead', L('Nog te sparen', 'Still to save')]]
+    ['now', `k-pots${expected ? ' guess' : ''}`, expected ? L('Verwacht', 'Expected') : L('Loopt nog', 'Running')], ['next', 'k-ahead', L('Nog te sparen', 'Still to save')]]
     .filter(([kind]) => kinds.has(kind));
   return `${head}
     <section class="summary goal">
@@ -1277,11 +1288,12 @@ function goalCard(month) {
         <span class="row-main"><strong>${esc(goal.name)}</strong><small>${L(`sparen tot ${wholeEuro(goal.steps.at(-1).cents)}`, `saving up to ${wholeEuro(goal.steps.at(-1).cents)}`)}</small></span>
         <span class="goal-next">${next ? `<small>${wholeEuro(next.cents)}</small><b>${monthYear(next.month)}</b>` : `<b>${L('Bereikt', 'Reached')}</b>`}</span>
       </button>
-      <p class="footnote">${guess ? L(`Verwacht gespaard in ${monthLong(month)}`, `Expected saved in ${monthLong(month)}`) : L(`Gespaard in ${monthLong(month)}, tot nu`, `Saved in ${monthLong(month)}, so far`)}</p>
-      <p class="total${guess ? ' guess' : ''}">${guess ? '≈ ' : ''}${wholeEuro(data.list.find((each) => each.kind === 'now').saved)}</p>
-      <p class="footnote">${guess ? L(`Met ${wholeEuro(guess)} salaris dat nog komt · tik op een maand`, `With ${wholeEuro(guess)} of salary still to come · tap a month`)
+      <p class="footnote">${expected ? L(`Verwacht gespaard eind ${monthLong(month)}`, `Expected saved by the end of ${monthLong(month)}`) : L(`Gespaard in ${monthLong(month)}, tot nu`, `Saved in ${monthLong(month)}, so far`)}</p>
+      <p class="total${expected ? ' guess' : ''}">${expected ? '≈ ' : ''}${wholeEuro(data.list.find((each) => each.kind === 'now').saved)}</p>
+      <p class="footnote">${expected ? `${[toCome.cents > 0 && L(`${wholeEuro(toCome.cents)} salaris komt nog`, `${wholeEuro(toCome.cents)} salary to come`),
+        toGo > 0 && L(`${wholeEuro(toGo)} gaat nog uit`, `${wholeEuro(toGo)} still to go out`)].filter(Boolean).join(', ')} · ${L('tik op een maand', 'tap a month')}`
         : L('Tik op een maand voor meer', 'Tap a month for more')}</p>
-      <div class="goal-chart">${goalBars(data.list, chosen, goal.monthly, guess)}${chosen ? goalPop(goal, data, history, chosen, toCome) : ''}</div>
+      <div class="goal-chart">${goalBars(data.list, chosen, goal.monthly, expected)}${chosen ? goalPop(goal, data, history, chosen, toCome, toGo) : ''}</div>
       <p class="legend goal-legend">${keys.map(([, key, text]) => `<span><i class="key ${key}"></i>${text}</span>`).join('')}</p>
     </section>`;
 }
@@ -1359,7 +1371,7 @@ function overviewScreen() {
   return {
     html: `${title}
       ${fetched}
-      ${goalCard(month)}
+      ${goalCard(month, now, coming)}
       ${balanceCard(month, now, coming)}
       <h2 class="section split-head"><span>${L('Potjes', 'Pots')}</span>${pots().length ? `<span><i class="key today"></i>${L('vandaag', 'today')}</span>` : ''}</h2>
       ${pots().length ? `<div class="summary pots">${pots().map((cat) => potLine(cat, now.byCat.get(cat.id) ?? 0)).join('')}</div>`
